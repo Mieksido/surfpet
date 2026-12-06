@@ -475,16 +475,28 @@ function startDrag() {
 }
 
 function animateTo(targetX: number, targetY: number) {
-  if (!win) return;
+  if (!win || win.isDestroyed()) return;
+  // 贴边动画的终点必须是有限数：窗口在屏幕外/重建态时 getPosition()
+  // 可能给出非有限值，NaN 传给 setPosition 会让主进程抛未捕获异常。
+  if (!Number.isFinite(targetX) || !Number.isFinite(targetY)) return;
   if (snapTimer) clearInterval(snapTimer);
-  const [sx, sy] = win.getPosition();
+  const pos = win.getPosition();
+  if (!Array.isArray(pos) || !Number.isFinite(pos[0]) || !Number.isFinite(pos[1])) return;
+  const [sx, sy] = pos;
   const start = Date.now();
   const dur = 160;
   snapTimer = setInterval(() => {
-    if (!win) return;
+    if (!win || win.isDestroyed()) {
+      if (snapTimer) { clearInterval(snapTimer); snapTimer = null; }
+      return;
+    }
     const t = Math.min(1, (Date.now() - start) / dur);
     const e = 1 - Math.pow(1 - t, 3);
-    win.setPosition(Math.round(sx + (targetX - sx) * e), Math.round(sy + (targetY - sy) * e));
+    const nx = Math.round(sx + (targetX - sx) * e);
+    const ny = Math.round(sy + (targetY - sy) * e);
+    if (Number.isFinite(nx) && Number.isFinite(ny)) {
+      try { win.setPosition(nx, ny); } catch { /* 窗口已销毁或参数瞬间非法：跳过这一帧 */ }
+    }
     if (t >= 1 && snapTimer) {
       clearInterval(snapTimer);
       snapTimer = null;
@@ -493,17 +505,19 @@ function animateTo(targetX: number, targetY: number) {
 }
 
 function snapToEdge() {
-  if (!win) return;
+  if (!win || win.isDestroyed()) return;
   const wa = workArea();
   const { w, h } = computeWinSize(currentScale);
   const [x, y] = win.getPosition();
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return;
   let nx = x;
   let ny = y;
   if (Math.abs(x - wa.x) < SNAP_DIST) nx = wa.x;
   if (Math.abs(wa.x + wa.width - (x + w)) < SNAP_DIST) nx = wa.x + wa.width - w;
   if (Math.abs(y - wa.y) < SNAP_DIST) ny = wa.y;
   if (Math.abs(wa.y + wa.height - (y + h)) < SNAP_DIST) ny = wa.y + wa.height - h;
-  if (nx !== x || ny !== y) animateTo(nx, ny);
+  // NaN !== NaN 恒为 true，必须确认目标有限再触发动画。
+  if ((Number.isFinite(nx) && nx !== x) || (Number.isFinite(ny) && ny !== y)) animateTo(nx, ny);
 }
 
 /* ---------------------------------- 托盘 ---------------------------------- */
